@@ -1,0 +1,32 @@
+/* Sunchart Atlas page frame: a cartographer's desk, warm paper on deep ink. */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(1100px 620px at 50% 30%, #274b5c 0%, #16303d 55%, #0d212c 100%);
+  font-family: Georgia, "Times New Roman", serif;
+  color: #f3e5c3;
+}
+#stage { padding: 14px 10px 8px; text-align: center; }
+#board {
+  width: min(1180px, 97vw);
+  height: auto;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .55), 0 0 0 3px #0a1a23, 0 0 0 5px #c99b4a;
+  background: #f6e7c6;
+  cursor: crosshair;
+}
+#hint {
+  margin: 10px 0 4px;
+  font-size: 15px;
+  letter-spacing: .04em;
+  color: #d9c491;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
+}
+@media (max-width: 760px) {
+  #hint { font-size: 13px; }
+  #stage { padding: 6px 2px 2px; }
+}
