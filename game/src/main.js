@@ -1,12 +1,14 @@
 // Sunchart Atlas — game logic.
 // You are a cartographer trapped inside your own atlas. Each chart is a fresh
-// procedural maze: walk it and the paper inks itself in (board + minimap),
-// gather every sun shard to unchain the Sun Gate, then escape before the ink
-// wraiths take your three hearts. Runs are timed, steps are counted, and a
-// wrong turn costs seconds — the wraiths steer by the same corridors you do.
+// procedural maze in a new biome: walk it and the dark ink sea inks itself
+// into bright country (board + walled minimap), gather every sun shard to
+// unchain the Sun Gate, ride portal pairs, dodge ink traps and wraiths that
+// steer by the same corridors you do, and loot relic chests on the way.
+// Runs are timed, steps are counted, wrong turns cost hearts and seconds.
 
 import { generateMaze, farthestCell, spreadCells, pathBetween, distancesFrom, openNeighbours, makeRng } from "./maze.js";
 import { render, VIEW, boardOrigin, cellCenter } from "./render.js";
+import { placeChartFeatures, portalLanding } from "./features.js";
 import { sfx, ensureAudio, toggleMute } from "./audio.js";
 
 const canvas = document.getElementById("board");
@@ -37,6 +39,10 @@ const state = {
   pulseCooldown: 0,
   invuln: 0,
   flash: 0,
+  features: null,
+  slowed: 0,
+  combo: 0,
+  comboTimer: 0,
   lastRun: { time: 0, steps: 0, pct: 0, bonus: 0, stars: 0 },
 };
 
@@ -44,12 +50,15 @@ const keys = new Set();
 let seedBase = 20261212;
 
 function levelSpec(level) {
+  // Charts grow and change biome; cells stay big enough that hero, wraiths
+  // and gate read at thumbnail size. Difficulty comes from wraith count and
+  // speed, trap count and shard spread — not from shrinking the art.
   return {
-    cols: Math.min(27, 15 + level * 2),
-    rows: Math.min(19, 11 + level),
+    cols: Math.min(23, 15 + level * 2),
+    rows: Math.min(15, 11 + level),
     shards: Math.min(5, 2 + level),
-    sentries: Math.min(5, level),
-    braid: 0.16,
+    sentries: Math.min(6, 1 + level),
+    braid: 0.18,
   };
 }
 
@@ -81,6 +90,13 @@ function startLevel(level) {
   state.shards = spreadCells(state.maze, spec.shards, start.x, start.y, rng)
     .filter((s) => !(s.x === far.x && s.y === far.y))
     .map((s) => ({ x: s.x, y: s.y, taken: false }));
+
+  state.slowed = 0;
+  state.combo = 0;
+  state.comboTimer = 0;
+  state.features = placeChartFeatures(state.maze, spreadCells, rng, level,
+    [start, state.gate, ...state.shards]);
+  for (const p of state.features.portals) revealAround(p.x, p.y, 1);
 
   const spawns = spreadCells(state.maze, spec.sentries, start.x, start.y, rng);
   state.sentries = spawns.map((s, i) => {
@@ -156,16 +172,60 @@ function arrive(cellPos) {
   for (const shard of state.shards) {
     if (!shard.taken && shard.x === cellPos.x && shard.y === cellPos.y) {
       shard.taken = true;
-      state.score += 150;
+      state.combo = state.comboTimer > 0 ? state.combo + 1 : 1;
+      state.comboTimer = 9;
+      state.score += 150 + (state.combo - 1) * 50;
       const c = cellCenter(state.maze, shard.x, shard.y);
-      burst(c.px, c.py, "#e8a020", 26);
+      burst(c.px, c.py, "#e8a020", 30);
       if (state.shards.every((s) => s.taken)) { sfx.gateOpen(); state.pulse = 1.6; }
       else sfx.shard();
     }
   }
+  arriveOnChartFeatures(cellPos);
   if (cellPos.x === state.gate.x && cellPos.y === state.gate.y) {
     if (state.shards.every((s) => s.taken)) finishLevel();
     else { sfx.locked(); state.flash = Math.max(state.flash, 0.12); }
+  }
+}
+
+// Portals swap you across the chart, ink traps slow you and burn 4 seconds,
+// relic chests pay score (or a heart). Each is a route decision, not decor.
+function arriveOnChartFeatures(cellPos) {
+  const f = state.features;
+  if (!f) return;
+  for (const trap of f.traps) {
+    if (!trap.sprung && trap.x === cellPos.x && trap.y === cellPos.y) {
+      trap.sprung = true;
+      state.slowed = 2.6;
+      state.elapsed += 4;
+      state.combo = 0;
+      state.flash = Math.max(state.flash, 0.18);
+      burst(state.player.px, state.player.py, "#6a4bb8", 24);
+      sfx.locked();
+    }
+  }
+  for (const chest of f.chests) {
+    if (!chest.opened && chest.x === cellPos.x && chest.y === cellPos.y) {
+      chest.opened = true;
+      if (chest.heart && state.hearts < 3) state.hearts++;
+      state.score += chest.heart ? 120 : 220;
+      burst(state.player.px, state.player.py, "#ffd76a", 30);
+      sfx.shard();
+    }
+  }
+  const landing = portalLanding(f, cellPos);
+  if (landing) {
+    f.portalCooldown = 1.6;
+    state.path = [];
+    state.playerCell = { x: landing.x, y: landing.y };
+    const c = cellCenter(state.maze, landing.x, landing.y);
+    burst(state.player.px, state.player.py, "#19b8c9", 26);
+    state.player.px = c.px;
+    state.player.py = c.py;
+    revealAround(landing.x, landing.y, 2);
+    state.trail.push({ x: landing.x, y: landing.y });
+    burst(c.px, c.py, "#e86ad0", 26);
+    sfx.pulse();
   }
 }
 
@@ -263,6 +323,9 @@ function frame(ts) {
     if (state.invuln > 0) state.invuln -= dt;
     if (state.pulse > 0) state.pulse -= dt;
     if (state.pulseCooldown > 0) state.pulseCooldown -= dt;
+    if (state.slowed > 0) state.slowed -= dt;
+    if (state.comboTimer > 0) { state.comboTimer -= dt; if (state.comboTimer <= 0) state.combo = 0; }
+    if (state.features && state.features.portalCooldown > 0) state.features.portalCooldown -= dt;
     state.dashCharge = Math.min(1, state.dashCharge + dt / 2.6);
     if (state.dashing > 0) state.dashing -= dt;
 
@@ -276,7 +339,7 @@ function frame(ts) {
       }
     }
     if (moveTo) {
-      const speed = state.dashing > 0 ? 11 : 6.2; // cells per second
+      const speed = (state.dashing > 0 ? 11 : 6.2) * (state.slowed > 0 ? 0.45 : 1);
       moveT += dt * speed;
       const a = cellCenter(state.maze, moveFrom.x, moveFrom.y);
       const b = cellCenter(state.maze, moveTo.x, moveTo.y);

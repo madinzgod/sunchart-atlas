@@ -43,6 +43,18 @@ export function generateMaze(cols, rows, seed, braidChance) {
     pick.cell.seen = true;
     stack.push(pick.cell);
   }
+  // Plazas: knock two 2x2 rooms into the chart so chases have arenas and
+  // portals/chests have stages, not just corridors.
+  for (let room = 0; room < 2; room++) {
+    const rx = 1 + Math.floor(rng() * Math.max(1, cols - 3));
+    const ry = 1 + Math.floor(rng() * Math.max(1, rows - 3));
+    for (const [cx, cy] of [[rx, ry], [rx + 1, ry], [rx, ry + 1], [rx + 1, ry + 1]]) {
+      const cell = at(cx, cy);
+      if (!cell) continue;
+      if (cx === rx && at(cx + 1, cy)) { cell.e = false; at(cx + 1, cy).w = false; }
+      if (cy === ry && at(cx, cy + 1)) { cell.s = false; at(cx, cy + 1).n = false; }
+    }
+  }
   // Braid: open extra walls so chases and shortcuts exist.
   for (const cell of cells) {
     if (rng() > braidChance) continue;
